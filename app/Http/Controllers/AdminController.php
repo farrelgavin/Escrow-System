@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules;
 use App\Enums\EscrowStatus;
+use Illuminate\Support\Facades\DB;
 
 class AdminController extends Controller
 {
@@ -96,27 +97,27 @@ class AdminController extends Controller
         $escrows = \App\Models\Escrow::with(['buyer', 'seller'])->latest()->get();
 
         $headers = [
-            "Content-type"        => "text/csv",
+            "Content-type" => "text/csv",
             "Content-Disposition" => "attachment; filename=$fileName",
-            "Pragma"              => "no-cache",
-            "Cache-Control"       => "must-revalidate, post-check=0, pre-check=0",
-            "Expires"             => "0"
+            "Pragma" => "no-cache",
+            "Cache-Control" => "must-revalidate, post-check=0, pre-check=0",
+            "Expires" => "0"
         ];
 
         $columns = ['ID', 'Title', 'Amount', 'Status', 'Buyer', 'Seller', 'Created At'];
 
-        $callback = function() use($escrows, $columns) {
+        $callback = function () use ($escrows, $columns) {
             $file = fopen('php://output', 'w');
             fputcsv($file, $columns);
 
             foreach ($escrows as $escrow) {
-                $row['ID']  = $escrow->id;
-                $row['Title']    = $escrow->title;
-                $row['Amount']    = $escrow->amount;
-                $row['Status']  = $escrow->status;
-                $row['Buyer']  = $escrow->buyer->name ?? 'N/A';
-                $row['Seller']  = $escrow->seller->name ?? 'N/A';
-                $row['Created At']  = $escrow->created_at;
+                $row['ID'] = $escrow->id;
+                $row['Title'] = $escrow->title;
+                $row['Amount'] = $escrow->amount;
+                $row['Status'] = $escrow->status;
+                $row['Buyer'] = $escrow->buyer->name ?? 'N/A';
+                $row['Seller'] = $escrow->seller->name ?? 'N/A';
+                $row['Created At'] = $escrow->created_at;
 
                 fputcsv($file, array($row['ID'], $row['Title'], $row['Amount'], $row['Status'], $row['Buyer'], $row['Seller'], $row['Created At']));
             }
@@ -132,17 +133,17 @@ class AdminController extends Controller
         $escrows = \App\Models\Escrow::with(['buyer', 'seller', 'statusLogs'])
             ->latest()
             ->paginate(10);
-            
+
         return view('admin.escrows', compact('escrows'));
     }
 
     public function createEscrow()
     {
-        $buyers = \App\Models\User::whereHas('roles', function($q) {
+        $buyers = \App\Models\User::whereHas('roles', function ($q) {
             $q->where('name', 'buyer');
         })->get();
-        
-        $sellers = \App\Models\User::whereHas('roles', function($q) {
+
+        $sellers = \App\Models\User::whereHas('roles', function ($q) {
             $q->where('name', 'seller');
         })->get();
 
@@ -187,15 +188,16 @@ class AdminController extends Controller
     {
         // Optional: Only allow delete if not completed/disputed? Or admin power allows all?
         // Let's allow all but maybe log it? For now simple delete.
-        
+
         // Clean up related records if foreign keys don't cascade (usually they should, but to be safe)
         $escrow->participants()->delete();
         $escrow->statusLogs()->delete();
         // disputes?
-        if($escrow->dispute) $escrow->dispute->delete();
+        if ($escrow->dispute)
+            $escrow->dispute->delete();
 
         $escrow->delete();
-        
+
         return back()->with('success', 'Escrow deleted permanently.');
     }
 
@@ -231,7 +233,7 @@ class AdminController extends Controller
 
         $oldStatus = $escrow->status;
         $escrow->update(['status' => 'cancelled']);
-        
+
         // Log status change
         $escrow->statusLogs()->create([
             'from_status' => $oldStatus,
@@ -241,5 +243,86 @@ class AdminController extends Controller
         ]);
 
         return back()->with('success', 'Escrow cancelled successfully.');
+    }
+    public function disputes()
+    {
+        $escrows = \App\Models\Escrow::where('status', 'disputed')
+            ->with(['buyer', 'seller', 'dispute'])
+            ->latest()
+            ->paginate(10);
+
+        return view('admin.disputes.index', compact('escrows'));
+    }
+
+    /**
+     * Menampilkan detail sengketa untuk diputuskan oleh Admin.
+     */
+    public function showDispute(\App\Models\Escrow $escrow)
+    {
+        if ($escrow->status !== 'disputed') {
+            return redirect()->route('admin.disputes')->with('error', 'Transaksi ini tidak dalam sengketa.');
+        }
+
+        $escrow->load(['buyer', 'seller', 'dispute.evidences', 'statusLogs']);
+        return view('admin.disputes.show', compact('escrow'));
+    }
+
+    /**
+     * Menyelesaikan sengketa dengan perhitungan Admin Fee.
+     */
+    public function resolveDispute(Request $request, \App\Models\Escrow $escrow)
+    {
+        // Remove dd($request->all());
+
+        $request->validate([
+            'resolution' => 'required|in:refund_buyer,release_seller',
+            'notes' => 'required|string|min:10',
+            'admin_fee' => 'required|numeric|min:0'
+        ]);
+
+        if ($escrow->status !== 'disputed') {
+            return back()->with('error', 'Status escrow bukan disputed.');
+        }
+
+        DB::transaction(function () use ($escrow, $request) {
+            $resolution = $request->resolution;
+            $newStatus = ($resolution === 'refund_buyer') ? 'refunded' : 'released';
+            $oldStatus = $escrow->status;
+
+            $adminFee = $request->admin_fee;
+            $netAmount = $escrow->amount - $adminFee;
+
+            // 1. Update Status Utama
+            $escrow->update([
+                'status' => $newStatus,
+                'delivered_at' => ($newStatus === 'released') ? now() : null,
+            ]);
+
+            // 2. Update Data Sengketa
+            $escrow->dispute()->update([
+                'status' => 'resolved',
+                'resolved_by' => auth()->id(),
+                'resolution' => "[Admin] " . $request->notes . " (Fee: Rp " . number_format($adminFee, 0, ',', '.') . ")",
+            ]);
+
+            // 3. Log Riwayat Perubahan
+            $escrow->statusLogs()->create([
+                'from_status' => $oldStatus,
+                'to_status' => $newStatus,
+                'reason' => 'Sengketa diputuskan Admin: ' . $request->notes,
+                'changed_by' => auth()->id()
+            ]);
+
+            // 4. Catat Transaksi Keuangan (Fee & Payout)
+            $escrow->transactions()->create([
+                'transaction_type' => ($resolution === 'refund_buyer') ? 'refund' : 'payout',
+                'amount' => ($resolution === 'release_seller') ? $netAmount : $escrow->amount,
+                'fee_amount' => $adminFee, // Pastikan kolom ini ada di migrasi tabel transactions
+                'reference_id' => 'ADM-RES-' . strtoupper(uniqid()),
+                'description' => 'Resolusi sengketa. Fee: ' . $adminFee,
+            ]);
+        });
+
+        return redirect()->route('admin.disputes')->with('success', 'Sengketa berhasil diselesaikan.');
     }
 }

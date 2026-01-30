@@ -36,6 +36,8 @@ class DashboardController extends Controller
             $totalUsers = \App\Models\User::count();
             $activeEscrows = Escrow::whereNotIn('status', ['completed', 'cancelled', 'refunded'])->count();
             $totalEscrowAmount = Escrow::whereNotIn('status', ['created', 'completed', 'cancelled', 'refunded'])->sum('amount');
+            $pendingDisputes = Escrow::where('status', 'disputed')->count();
+            $totalRevenue = \App\Models\EscrowTransaction::sum('fee_amount');
 
             // Charts (Last 30 days filled)
             $labels = [];
@@ -62,6 +64,8 @@ class DashboardController extends Controller
                 'totalUsers',
                 'activeEscrows',
                 'totalEscrowAmount',
+                'pendingDisputes',
+                'totalRevenue',
                 'labels',
                 'data',
                 'recentEscrows',
