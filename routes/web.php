@@ -96,9 +96,9 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::get('/users/{user}/edit', [AdminController::class, 'editUser'])->name('users.edit');
     Route::put('/users/{user}', [AdminController::class, 'updateUser'])->name('users.update');
     Route::delete('/users/{user}', [AdminController::class, 'destroyUser'])->name('users.destroy');
-    
+
     Route::get('/export/escrows', [AdminController::class, 'exportEscrows'])->name('export.escrows');
-    
+
     Route::get('/escrows', [AdminController::class, 'escrows'])->name('escrows');
     Route::get('/escrows/create', [AdminController::class, 'createEscrow'])->name('escrows.create');
     Route::post('/escrows', [AdminController::class, 'storeEscrow'])->name('escrows.store');
@@ -106,6 +106,9 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::put('/escrows/{escrow}', [AdminController::class, 'updateEscrow'])->name('escrows.update');
     Route::delete('/escrows/{escrow}', [AdminController::class, 'destroyEscrow'])->name('escrows.destroy');
     Route::post('/escrows/{escrow}/cancel', [AdminController::class, 'cancelEscrow'])->name('escrows.cancel');
+    Route::get('/disputes', [AdminController::class, 'disputes'])->name('disputes');
+    Route::get('/disputes/{escrow}', [AdminController::class, 'showDispute'])->name('disputes.show');
+    Route::post('/disputes/{escrow}/resolve', [AdminController::class, 'resolveDispute'])->name('disputes.resolve');
 });
 
 // Auth (Breeze)
